@@ -6,9 +6,11 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ---------- Stage 1: build ----------
-# Pinned to the same Flutter the project uses (3.47.2, stable). If the tag is
-# ever unavailable, swap to ghcr.io/cirruslabs/flutter:stable.
-FROM ghcr.io/cirruslabs/flutter:3.47.2 AS build
+# Cirrus Labs does not publish a per-patch tag for 3.47.x yet (highest concrete
+# tag is 3.44.0), so we use `stable`, which currently resolves to Flutter 3.47.x
+# — the same line the project is developed on. To pin later, use a concrete tag
+# that exists, e.g. ghcr.io/cirruslabs/flutter:3.44.0.
+FROM ghcr.io/cirruslabs/flutter:stable AS build
 
 # Supabase + public URL are compiled into the web bundle via --dart-define.
 # Defaults point at the dev Supabase and the production domain; override them as

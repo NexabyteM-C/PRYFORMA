@@ -113,9 +113,10 @@ Así cada `git push` a `main` redepliega solo.
 - **El certificado no emite:** confirma que `dig +short pryforma.ambusiness.digital`
   ya devuelve la IP del VPS y que los puertos 80/443 están abiertos; luego
   reintenta el deploy.
-- **Falla la etiqueta de Flutter:** si `ghcr.io/cirruslabs/flutter:3.47.2` no está
-  disponible, cambia la primera línea `FROM` del `Dockerfile` a
-  `ghcr.io/cirruslabs/flutter:stable`.
+- **Etiqueta de Flutter:** el `Dockerfile` usa `ghcr.io/cirruslabs/flutter:stable`
+  porque Cirrus Labs aún no publica un tag `3.47.x` (el concreto más alto es
+  `3.44.0`). `stable` hoy resuelve a 3.47.x (la misma línea del proyecto). Si
+  prefieres fijar una versión, usa un tag que exista, p. ej. `:3.44.0`.
 - **Otro Supabase (staging/prod):** cambia los *Build Arguments* en Dokploy y
   redespliega; no hay que tocar código.
 - **Supabase Auth → Redirect/Site URL:** si activas confirmación por correo o
