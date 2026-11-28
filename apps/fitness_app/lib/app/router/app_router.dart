@@ -28,6 +28,7 @@ import '../../features/goals/presentation/screens/goal_list_screen.dart';
 import '../../features/home/presentation/screens/admin_dashboard_screen.dart';
 import '../../features/home/presentation/screens/athlete_home_screen.dart';
 import '../../features/notifications/presentation/screens/notification_screen.dart';
+import '../../features/organizations/presentation/screens/join_screen.dart';
 import '../../features/organizations/presentation/screens/my_boxes_screen.dart';
 import '../../features/organizations/presentation/screens/organization_detail_screen.dart';
 import '../../features/personal_records/presentation/screens/exercise_progress_screen.dart';
@@ -68,9 +69,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isLoggedIn = ref.read(authStateProvider).valueOrNull != null;
       final loc = state.matchedLocation;
       final isAuthRoute = loc.startsWith('/auth');
+      // `/join/:token` is a public landing page (box invitation QR): a brand-new
+      // athlete must be able to open it and register without being bounced to
+      // login. Logged-in users stay on it too (they just confirm the join).
+      final isPublic = isAuthRoute || loc.startsWith('/join');
       final mode = ref.read(currentModeProvider);
 
-      if (!isLoggedIn && !isAuthRoute) return '/auth/login';
+      if (!isLoggedIn && !isPublic) return '/auth/login';
       if (isLoggedIn && isAuthRoute) {
         return (canAdmin() && mode == 'admin') ? '/admin/dashboard' : '/athlete/home';
       }
@@ -83,6 +88,13 @@ final routerProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(path: '/auth/login', builder: (context, state) => const LoginScreen()),
       GoRoute(path: '/auth/register', builder: (context, state) => const RegisterScreen()),
+
+      // Public box-invitation landing (QR target): register/sign-in + join box.
+      GoRoute(
+        path: '/join/:token',
+        builder: (context, state) =>
+            JoinScreen(token: state.pathParameters['token']!),
+      ),
 
       // Athlete shell (mobile bottom nav)
       StatefulShellRoute.indexedStack(

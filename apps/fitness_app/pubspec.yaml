@@ -51,6 +51,9 @@ dependencies:
   # Keep the screen awake during the class timer
   wakelock_plus: ^1.2.8
 
+  # QR codes for box invitations (pure-Dart, works on web + mobile)
+  qr_flutter: ^4.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

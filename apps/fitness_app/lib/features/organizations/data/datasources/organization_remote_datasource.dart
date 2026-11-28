@@ -118,6 +118,22 @@ class OrganizationRemoteDatasource {
     return token;
   }
 
+  /// Looks up an invitation by token WITHOUT requiring the caller to be logged
+  /// in, so the public join/registration screen can show the box name and role
+  /// before the athlete creates an account. Returns null if the token does not
+  /// exist. The returned map carries `organization` (with its name) plus the
+  /// raw invitation fields (`role`, `status`, `expires_at`).
+  Future<Map<String, dynamic>?> invitationInfo(String token) async {
+    return await _supabase
+        .from('organization_invitations')
+        .select(
+          'id, role, status, expires_at, organization_id, '
+          'organization:organizations(id, name, logo_url)',
+        )
+        .eq('token', token)
+        .maybeSingle();
+  }
+
   Future<Map<String, dynamic>> join(String code) async {
     final invitation = await _supabase
         .from('organization_invitations')

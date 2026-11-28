@@ -53,6 +53,18 @@ final organizationDetailProvider = FutureProvider.family<Organization, String>((
   return Organization.fromJson(data);
 });
 
+/// Validates an invitation token (no sign-in required) so the public join
+/// screen can show the box name/role before the athlete registers. Resolves to
+/// null when the token does not exist.
+final invitationInfoProvider =
+    FutureProvider.autoDispose.family<Map<String, dynamic>?, String>((
+  ref,
+  token,
+) async {
+  final ds = ref.watch(organizationDatasourceProvider);
+  return ds.invitationInfo(token);
+});
+
 /// Active members of an organization.
 final organizationMembersProvider =
     FutureProvider.family<List<OrganizationMember>, String>((ref, orgId) async {

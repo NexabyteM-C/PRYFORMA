@@ -1,11 +1,14 @@
 import 'package:domain_models/domain_models.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../../app/theme/app_colors.dart';
+import '../../../../core/config/environment.dart';
 import '../../../organizations/presentation/providers/organization_provider.dart';
 import '../providers/admin_athletes_provider.dart';
 import 'athlete_edit_screen.dart';
@@ -498,35 +501,60 @@ class _InviteResult extends StatelessWidget {
   const _InviteResult({required this.token});
   final String token;
 
+  /// Public https URL that opens the deployed web app's join page. A new athlete
+  /// scans it with any phone camera (Android/iPhone) and lands on the register +
+  /// join flow in their browser. On web we use the real origin so it also works
+  /// on localhost or any future domain; on the installed app we fall back to the
+  /// configured public web URL.
+  String get _joinUrl {
+    final base = kIsWeb
+        ? Uri.base.origin
+        : Environment.publicWebUrl;
+    return '$base/#/join/$token';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final link = 'fitnessapp://join/$token';
+    final link = _joinUrl;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Comparte este código con el atleta:',
+          'El atleta escanea este QR con la cámara de su celular '
+          '(Android o iPhone) para registrarse y quedar asociado al box:',
           style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
         ),
         const SizedBox(height: 12),
-        // QR placeholder (no qr package available).
         Center(
           child: Container(
-            width: 140,
-            height: 140,
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: AppColors.inputBackground,
+              color: Colors.white,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: AppColors.border),
             ),
-            child: Icon(
-              Icons.qr_code_2_rounded,
-              size: 90,
-              color: AppColors.primaryDark,
+            child: QrImageView(
+              data: link,
+              version: QrVersions.auto,
+              size: 180,
+              backgroundColor: Colors.white,
+              eyeStyle: const QrEyeStyle(
+                eyeShape: QrEyeShape.square,
+                color: Color(0xFF0B2A6F),
+              ),
+              dataModuleStyle: const QrDataModuleStyle(
+                dataModuleShape: QrDataModuleShape.square,
+                color: Color(0xFF0B2A6F),
+              ),
             ),
           ),
         ),
         const SizedBox(height: 16),
+        Text(
+          'O comparte este código de invitación:',
+          style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 8),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           decoration: BoxDecoration(

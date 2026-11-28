@@ -34,6 +34,21 @@ const List<_Measure> _measures = [
   _Measure('Pantorrilla', 'calf_cm', 'cm'),
 ];
 
+/// Distinct colors for the combined ("Todas") progress chart, one per measure
+/// in [_measures] order.
+const List<Color> _seriesColors = [
+  Color(0xFF1E4FD8), // peso
+  Color(0xFF8E97A8), // altura (neutral — rarely changes)
+  Color(0xFF9B51E0), // cabeza
+  Color(0xFF17A2B8), // pecho
+  Color(0xFFE8703A), // cintura
+  Color(0xFFE0399B), // cadera
+  Color(0xFFF2B01E), // glúteos
+  Color(0xFF2BA86B), // bíceps
+  Color(0xFF5C6BC0), // cuádriceps
+  Color(0xFFEF5350), // pantorrilla
+];
+
 double? _asDouble(dynamic v) => (v as num?)?.toDouble();
 
 DateTime? _measuredAt(Map<String, dynamic> row) {
@@ -377,8 +392,12 @@ class _StatTile extends StatelessWidget {
   }
 }
 
-/// Line chart of one measure over time, with a chip row to switch measures.
-class _ChartCard extends StatelessWidget {
+/// Progress chart with two modes:
+///  • "Una medida": a line chart of a single measure over time (chip selector).
+///  • "Todas": every measure on ONE chart, normalized to % change from each
+///    measure's first recorded value, so measures with very different scales
+///    (kg, cm) can be compared on a shared axis. A legend toggles each series.
+class _ChartCard extends StatefulWidget {
   const _ChartCard({
     required this.chrono,
     required this.selectedKey,
@@ -390,18 +409,15 @@ class _ChartCard extends StatelessWidget {
   final ValueChanged<String> onSelect;
 
   @override
+  State<_ChartCard> createState() => _ChartCardState();
+}
+
+class _ChartCardState extends State<_ChartCard> {
+  bool _allMode = false;
+  final Set<String> _hidden = {};
+
+  @override
   Widget build(BuildContext context) {
-    final measure =
-        _measures.firstWhere((m) => m.key == selectedKey, orElse: () => _measures.first);
-
-    // Collect (date, value) points for the selected measure.
-    final points = <_Point>[];
-    for (final row in chrono) {
-      final v = _asDouble(row[measure.key]);
-      final d = _measuredAt(row);
-      if (v != null && d != null) points.add(_Point(d, v));
-    }
-
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -412,61 +428,276 @@ class _ChartCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Evolución · ${measure.label}',
-              style: GoogleFonts.inter(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary)),
-          const SizedBox(height: 14),
-          SizedBox(
-            height: 180,
-            child: points.length < 2
-                ? Center(
-                    child: Text(
-                      'Necesitas al menos dos tomas de esta medida.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          fontSize: 13, color: AppColors.textSecondary),
-                    ),
-                  )
-                : _LineChart(points: points, unit: measure.unit),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _allMode
+                      ? 'Evolución · Todas (% de cambio)'
+                      : 'Evolución · ${_selectedMeasure.label}',
+                  style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary),
+                ),
+              ),
+              _modeToggle(),
+            ],
           ),
           const SizedBox(height: 14),
-          SizedBox(
-            height: 34,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _measures.length,
-              separatorBuilder: (context, index) => const SizedBox(width: 8),
-              itemBuilder: (_, i) {
-                final m = _measures[i];
-                final selected = m.key == selectedKey;
-                return GestureDetector(
-                  onTap: () => onSelect(m.key),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                    decoration: BoxDecoration(
-                      color:
-                          selected ? AppColors.primary : AppColors.inputBackground,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                          color:
-                              selected ? AppColors.primary : AppColors.border),
-                    ),
-                    child: Text(m.label,
-                        style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: selected
-                                ? Colors.white
-                                : AppColors.textSecondary)),
-                  ),
-                );
-              },
-            ),
-          ),
+          _allMode ? _buildAllMode() : _buildSingleMode(),
         ],
+      ),
+    );
+  }
+
+  _Measure get _selectedMeasure => _measures.firstWhere(
+      (m) => m.key == widget.selectedKey,
+      orElse: () => _measures.first);
+
+  Widget _modeToggle() {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: AppColors.inputBackground,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          _modeChip('Una', !_allMode, () => setState(() => _allMode = false)),
+          _modeChip('Todas', _allMode, () => setState(() => _allMode = true)),
+        ],
+      ),
+    );
+  }
+
+  Widget _modeChip(String label, bool selected, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: selected ? Colors.white : AppColors.textSecondary)),
+      ),
+    );
+  }
+
+  // ───────────────────────── single-measure mode ─────────────────────────
+  Widget _buildSingleMode() {
+    final measure = _selectedMeasure;
+    final points = <_Point>[];
+    for (final row in widget.chrono) {
+      final v = _asDouble(row[measure.key]);
+      final d = _measuredAt(row);
+      if (v != null && d != null) points.add(_Point(d, v));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: 180,
+          child: points.length < 2
+              ? Center(
+                  child: Text(
+                    'Necesitas al menos dos tomas de esta medida.',
+                    textAlign: TextAlign.center,
+                    style:
+                        TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                  ),
+                )
+              : _LineChart(points: points, unit: measure.unit),
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          height: 34,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _measures.length,
+            separatorBuilder: (context, index) => const SizedBox(width: 8),
+            itemBuilder: (_, i) {
+              final m = _measures[i];
+              final selected = m.key == widget.selectedKey;
+              return GestureDetector(
+                onTap: () => widget.onSelect(m.key),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? AppColors.primary
+                        : AppColors.inputBackground,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                        color: selected ? AppColors.primary : AppColors.border),
+                  ),
+                  child: Text(m.label,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: selected
+                              ? Colors.white
+                              : AppColors.textSecondary)),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ───────────────────────── combined (all) mode ─────────────────────────
+  Widget _buildAllMode() {
+    final all = _buildSeries();
+    if (all.isEmpty) {
+      return SizedBox(
+        height: 180,
+        child: Center(
+          child: Text(
+            'Registra al menos dos tomas para comparar tus medidas.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+          ),
+        ),
+      );
+    }
+    final visible = all.where((s) => !_hidden.contains(s.measure.key)).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: 200,
+          child: visible.isEmpty
+              ? Center(
+                  child: Text(
+                    'Selecciona al menos una medida abajo.',
+                    style: TextStyle(
+                        fontSize: 13, color: AppColors.textSecondary),
+                  ),
+                )
+              : _MultiLineChart(series: visible, chrono: widget.chrono),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Cada línea es el % de cambio frente a tu primera toma. Toca una '
+          'medida para mostrarla u ocultarla.',
+          style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final s in all)
+              _LegendChip(
+                label: s.measure.label,
+                color: s.color,
+                active: !_hidden.contains(s.measure.key),
+                onTap: () => setState(() {
+                  if (!_hidden.add(s.measure.key)) {
+                    _hidden.remove(s.measure.key);
+                  }
+                }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  List<_Series> _buildSeries() {
+    final out = <_Series>[];
+    for (var mi = 0; mi < _measures.length; mi++) {
+      final m = _measures[mi];
+      final pts = <_IdxVal>[];
+      for (var i = 0; i < widget.chrono.length; i++) {
+        final v = _asDouble(widget.chrono[i][m.key]);
+        if (v != null) pts.add(_IdxVal(i, v));
+      }
+      if (pts.length < 2) continue;
+      final first = pts.first.value;
+      if (first == 0) continue;
+      out.add(_Series(
+          m, _seriesColors[mi % _seriesColors.length], pts, first));
+    }
+    return out;
+  }
+}
+
+/// One measure's data in the combined chart.
+class _Series {
+  _Series(this.measure, this.color, this.points, this.firstValue);
+  final _Measure measure;
+  final Color color;
+  final List<_IdxVal> points; // (chrono index, raw value)
+  final double firstValue;
+
+  double pctAt(int i) => (points[i].value / firstValue - 1) * 100;
+}
+
+class _IdxVal {
+  const _IdxVal(this.index, this.value);
+  final int index;
+  final double value;
+}
+
+class _LegendChip extends StatelessWidget {
+  const _LegendChip({
+    required this.label,
+    required this.color,
+    required this.active,
+    required this.onTap,
+  });
+  final String label;
+  final Color color;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: active
+              ? color.withValues(alpha: 0.12)
+              : AppColors.inputBackground,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+              color: active ? color.withValues(alpha: 0.5) : AppColors.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: active ? color : AppColors.textSecondary,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(label,
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    decoration:
+                        active ? null : TextDecoration.lineThrough,
+                    color: active
+                        ? AppColors.textPrimary
+                        : AppColors.textSecondary)),
+          ],
+        ),
       ),
     );
   }
@@ -588,6 +819,139 @@ class _LineChart extends StatelessWidget {
               color: AppColors.primary.withValues(alpha: 0.08),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Multi-series line chart used by the "Todas" mode. Every series is plotted as
+/// its % change from its own first value, so different units share one axis.
+class _MultiLineChart extends StatelessWidget {
+  const _MultiLineChart({required this.series, required this.chrono});
+  final List<_Series> series;
+  final List<Map<String, dynamic>> chrono;
+
+  @override
+  Widget build(BuildContext context) {
+    // Y range across all visible series (always include the 0% baseline).
+    var minY = 0.0;
+    var maxY = 0.0;
+    for (final s in series) {
+      for (var i = 0; i < s.points.length; i++) {
+        final p = s.pctAt(i);
+        if (p < minY) minY = p;
+        if (p > maxY) maxY = p;
+      }
+    }
+    final pad = (maxY - minY) == 0 ? 1.0 : (maxY - minY) * 0.15;
+    minY -= pad;
+    maxY += pad;
+
+    final lastIndex = chrono.length - 1;
+    final labelStep = lastIndex <= 2 ? 1 : (lastIndex / 2).ceil();
+
+    DateTime? dateAt(int i) =>
+        (i >= 0 && i < chrono.length) ? _measuredAt(chrono[i]) : null;
+
+    return LineChart(
+      LineChartData(
+        minY: minY,
+        maxY: maxY,
+        gridData: FlGridData(
+          show: true,
+          drawVerticalLine: false,
+          horizontalInterval: (maxY - minY) <= 0 ? 1 : (maxY - minY) / 3,
+          getDrawingHorizontalLine: (value) => FlLine(
+            color: value.abs() < 0.001
+                ? AppColors.textSecondary.withValues(alpha: 0.4)
+                : AppColors.border,
+            strokeWidth: 1,
+          ),
+        ),
+        borderData: FlBorderData(show: false),
+        titlesData: FlTitlesData(
+          topTitles:
+              const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          rightTitles:
+              const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          leftTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 40,
+              getTitlesWidget: (value, meta) {
+                if (value == meta.min || value == meta.max) {
+                  return const SizedBox.shrink();
+                }
+                return Text('${value.toStringAsFixed(0)}%',
+                    style: TextStyle(
+                        fontSize: 10, color: AppColors.textSecondary));
+              },
+            ),
+          ),
+          bottomTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 24,
+              interval: 1,
+              getTitlesWidget: (value, meta) {
+                final i = value.round();
+                final d = dateAt(i);
+                if (d == null) return const SizedBox.shrink();
+                final isLabel =
+                    i == 0 || i == lastIndex || i % labelStep == 0;
+                if (!isLabel) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(DateFormat('d/M').format(d),
+                      style: TextStyle(
+                          fontSize: 10, color: AppColors.textSecondary)),
+                );
+              },
+            ),
+          ),
+        ),
+        lineTouchData: LineTouchData(
+          touchTooltipData: LineTouchTooltipData(
+            getTooltipColor: (_) => AppColors.primaryDark,
+            getTooltipItems: (touched) => touched.map((t) {
+              final s = series[t.barIndex];
+              final raw = s.points[t.spotIndex].value;
+              final pct = t.y;
+              final sign = pct >= 0 ? '+' : '';
+              return LineTooltipItem(
+                '${s.measure.label}: ${raw.toStringAsFixed(1)} ${s.measure.unit}  '
+                '($sign${pct.toStringAsFixed(1)}%)',
+                TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 11.5),
+              );
+            }).toList(),
+          ),
+        ),
+        lineBarsData: [
+          for (final s in series)
+            LineChartBarData(
+              spots: [
+                for (var i = 0; i < s.points.length; i++)
+                  FlSpot(s.points[i].index.toDouble(), s.pctAt(i)),
+              ],
+              isCurved: true,
+              color: s.color,
+              barWidth: 2.2,
+              dotData: FlDotData(
+                show: true,
+                getDotPainter: (spot, percent, barData, index) =>
+                    FlDotCirclePainter(
+                  radius: 2.5,
+                  color: s.color,
+                  strokeWidth: 0,
+                  strokeColor: s.color,
+                ),
+              ),
+              belowBarData: BarAreaData(show: false),
+            ),
         ],
       ),
     );

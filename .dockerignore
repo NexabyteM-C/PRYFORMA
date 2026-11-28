@@ -1,0 +1,32 @@
+# Keep the Docker build context small and reproducible. Only the Flutter
+# workspace sources are needed to compile the web bundle.
+
+# VCS / editor / OS
+.git
+.gitignore
+.idea
+.vscode
+**/*.iml
+**/.DS_Store
+
+# Build outputs & caches (rebuilt inside the image)
+**/build/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+
+# Not needed for the web build
+server/
+supabase/
+**/test/
+apps/fitness_app/android/
+apps/fitness_app/ios/
+apps/fitness_app/linux/
+apps/fitness_app/macos/
+apps/fitness_app/windows/
+
+# Deploy docs / existing host configs
+DEPLOY_DOKPLOY.md
+render.yaml
+render-build.sh
+*.md
