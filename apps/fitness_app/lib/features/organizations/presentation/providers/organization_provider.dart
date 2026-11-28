@@ -53,11 +53,13 @@ final organizationDetailProvider = FutureProvider.family<Organization, String>((
   return Organization.fromJson(data);
 });
 
-/// Validates an invitation token (no sign-in required) so the public join
-/// screen can show the box name/role before the athlete registers. Resolves to
-/// null when the token does not exist.
+/// Validates an invitation token (no sign-in required) via the `join-box` Edge
+/// Function so the public join screen can show the box name/role before the
+/// athlete registers. Resolves to a normalized map
+/// `{valid, reason?, boxName?, role?, organizationId?}`; throws on transport
+/// errors (surfaced as the screen's error state).
 final invitationInfoProvider =
-    FutureProvider.autoDispose.family<Map<String, dynamic>?, String>((
+    FutureProvider.autoDispose.family<Map<String, dynamic>, String>((
   ref,
   token,
 ) async {

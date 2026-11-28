@@ -148,32 +148,22 @@ class _JoinScreenState extends ConsumerState<JoinScreen> {
     );
   }
 
-  Widget _buildForInvitation(Map<String, dynamic>? inv) {
-    if (inv == null) {
-      return const _InvalidCard(
-        message:
-            'Esta invitación no existe. Pídele a tu box que genere un nuevo código.',
-      );
-    }
-    final status = inv['status'] as String? ?? 'pending';
-    final expiresAt = DateTime.tryParse(inv['expires_at'] as String? ?? '');
-    final expired =
-        expiresAt != null && expiresAt.isBefore(DateTime.now());
-    if (status != 'pending') {
-      return const _InvalidCard(
-        message:
-            'Esta invitación ya fue utilizada. Pídele a tu box un nuevo código.',
-      );
-    }
-    if (expired) {
-      return const _InvalidCard(
-        message:
-            'Esta invitación expiró. Pídele a tu box que genere un nuevo código.',
-      );
+  Widget _buildForInvitation(Map<String, dynamic> inv) {
+    final valid = inv['valid'] == true;
+    if (!valid) {
+      final reason = inv['reason'] as String?;
+      final message = switch (reason) {
+        'used' =>
+          'Esta invitación ya fue utilizada. Pídele a tu box un nuevo código.',
+        'expired' =>
+          'Esta invitación expiró. Pídele a tu box que genere un nuevo código.',
+        _ =>
+          'Esta invitación no existe. Pídele a tu box que genere un nuevo código.',
+      };
+      return _InvalidCard(message: message);
     }
 
-    final org = inv['organization'] as Map<String, dynamic>?;
-    final boxName = org?['name'] as String? ?? 'tu box';
+    final boxName = inv['boxName'] as String? ?? 'tu box';
     final role = inv['role'] as String? ?? 'athlete';
 
     return Column(

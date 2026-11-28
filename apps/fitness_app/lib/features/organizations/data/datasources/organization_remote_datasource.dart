@@ -118,46 +118,41 @@ class OrganizationRemoteDatasource {
     return token;
   }
 
-  /// Looks up an invitation by token WITHOUT requiring the caller to be logged
-  /// in, so the public join/registration screen can show the box name and role
-  /// before the athlete creates an account. Returns null if the token does not
-  /// exist. The returned map carries `organization` (with its name) plus the
-  /// raw invitation fields (`role`, `status`, `expires_at`).
-  Future<Map<String, dynamic>?> invitationInfo(String token) async {
-    return await _supabase
-        .from('organization_invitations')
-        .select(
-          'id, role, status, expires_at, organization_id, '
-          'organization:organizations(id, name, logo_url)',
-        )
-        .eq('token', token)
-        .maybeSingle();
+  /// Validates an invitation token via the `join-box` Edge Function, which runs
+  /// with the service_role key so it works WITHOUT a session (the athlete has
+  /// not registered yet) — direct table reads are blocked by RLS, which only
+  /// lets box admins/coaches read invitations. Returns a normalized map:
+  ///   { valid: bool, reason?: 'not_found'|'used'|'expired',
+  ///     boxName?: String, role?: String, organizationId?: String }
+  /// Throws on a transport/server error (handled as the screen's error state).
+  Future<Map<String, dynamic>> invitationInfo(String token) async {
+    final res = await _supabase.functions.invoke(
+      'join-box',
+      body: {'action': 'info', 'token': token},
+    );
+    final data = res.data;
+    if (data is Map && data['ok'] == true) {
+      return Map<String, dynamic>.from(data);
+    }
+    throw Exception('No se pudo verificar la invitación');
   }
 
+  /// Associates the current (authenticated) user with the box behind an
+  /// invitation [code], through the `join-box` Edge Function (service_role
+  /// bypasses the RLS that would otherwise block a non-member from inserting
+  /// their own membership). Returns the box info on success; throws with a
+  /// user-facing message otherwise.
   Future<Map<String, dynamic>> join(String code) async {
-    final invitation = await _supabase
-        .from('organization_invitations')
-        .select()
-        .eq('token', code)
-        .eq('status', 'pending')
-        .single();
-
-    final userId = _supabase.auth.currentUser!.id;
-    await _supabase.from('organization_members').upsert({
-      'organization_id': invitation['organization_id'],
-      'user_id': userId,
-      'role': invitation['role'],
-      'status': 'active',
-    }, onConflict: 'organization_id,user_id');
-
-    await _supabase
-        .from('organization_invitations')
-        .update({
-          'status': 'accepted',
-          'accepted_at': DateTime.now().toIso8601String(),
-        })
-        .eq('id', invitation['id']);
-
-    return await getById(invitation['organization_id'] as String);
+    final res = await _supabase.functions.invoke(
+      'join-box',
+      body: {'action': 'accept', 'token': code},
+    );
+    final data = res.data;
+    if (data is Map && data['ok'] == true) {
+      return Map<String, dynamic>.from(data);
+    }
+    final msg = (data is Map ? data['error'] as String? : null) ??
+        'No se pudo unir al box. El código pudo expirar o ya fue usado.';
+    throw Exception(msg);
   }
 }
