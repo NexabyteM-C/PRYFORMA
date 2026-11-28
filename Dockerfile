@@ -47,7 +47,13 @@ COPY --chown=flutter:flutter . .
 RUN flutter pub get
 
 WORKDIR /home/flutter/app/apps/fitness_app
+# --pwa-strategy=none disables the Flutter service worker. The SW aggressively
+# caches main.dart.js and keeps serving a stale build after each deploy (a
+# "zombie" that `clear cache` does not remove), which made users keep an old
+# version. With no SW, nginx controls caching: index.html is no-cache and the
+# hashed assets are cached hard, so every deploy is picked up immediately.
 RUN flutter build web --release \
+      --pwa-strategy=none \
       --dart-define=SUPABASE_URL="${SUPABASE_URL}" \
       --dart-define=SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY}" \
       --dart-define=PUBLIC_WEB_URL="${PUBLIC_WEB_URL}"
@@ -58,6 +64,9 @@ FROM nginx:1.27-alpine AS serve
 # Static site + SPA-friendly nginx config.
 COPY --from=build /home/flutter/app/apps/fitness_app/build/web /usr/share/nginx/html
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+# Kill-switch SW to retire any stale Flutter service worker on returning devices
+# (the build itself ships no SW — see --pwa-strategy=none above). Served no-cache.
+COPY deploy/flutter_service_worker.js /usr/share/nginx/html/flutter_service_worker.js
 
 # Traefik (Dokploy) talks to the container on port 80; TLS is terminated there.
 EXPOSE 80
