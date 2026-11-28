@@ -113,10 +113,12 @@ Así cada `git push` a `main` redepliega solo.
 - **El certificado no emite:** confirma que `dig +short pryforma.ambusiness.digital`
   ya devuelve la IP del VPS y que los puertos 80/443 están abiertos; luego
   reintenta el deploy.
-- **Etiqueta de Flutter:** el `Dockerfile` usa `ghcr.io/cirruslabs/flutter:stable`
-  porque Cirrus Labs aún no publica un tag `3.47.x` (el concreto más alto es
-  `3.44.0`). `stable` hoy resuelve a 3.47.x (la misma línea del proyecto). Si
-  prefieres fijar una versión, usa un tag que exista, p. ej. `:3.44.0`.
+- **Versión de Flutter:** el `Dockerfile` **instala** Flutter del canal `stable`
+  dentro de la imagen (clona `flutter/flutter`), no usa una imagen prearmada:
+  las de Cirrus Labs van atrasadas (traen Dart 3.12) y el proyecto exige Dart
+  `^3.13`. El canal `stable` da Flutter 3.47.x (Dart 3.13+). Para fijar una
+  versión exacta, cambia el build arg `FLUTTER_CHANNEL` por un tag/branch
+  concreto (p. ej. `3.47.2`).
 - **Otro Supabase (staging/prod):** cambia los *Build Arguments* en Dokploy y
   redespliega; no hay que tocar código.
 - **Supabase Auth → Redirect/Site URL:** si activas confirmación por correo o

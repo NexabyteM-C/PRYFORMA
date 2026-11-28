@@ -3,35 +3,50 @@
 # Multi-stage build: stage 1 compiles the Flutter web app, stage 2 serves the
 # static output with nginx. Dokploy builds this image on the VPS and routes
 # https://pryforma.ambusiness.digital to it via Traefik (TLS by Let's Encrypt).
+#
+# We install Flutter from the `stable` channel ourselves instead of using a
+# prebuilt image: the cirruslabs images lag behind and ship Dart 3.12, but this
+# project requires Dart ^3.13. Cloning `stable` gives Flutter 3.47.x (Dart 3.13+).
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ---------- Stage 1: build ----------
-# Cirrus Labs does not publish a per-patch tag for 3.47.x yet (highest concrete
-# tag is 3.44.0), so we use `stable`, which currently resolves to Flutter 3.47.x
-# — the same line the project is developed on. To pin later, use a concrete tag
-# that exists, e.g. ghcr.io/cirruslabs/flutter:3.44.0.
-FROM ghcr.io/cirruslabs/flutter:stable AS build
+FROM debian:bookworm-slim AS build
 
 # Supabase + public URL are compiled into the web bundle via --dart-define.
 # Defaults point at the dev Supabase and the production domain; override them as
-# Build Args in Dokploy (Advanced → Build Arguments) for another environment.
+# Build Arguments in Dokploy for another environment. The SUPABASE_ANON_KEY is a
+# PUBLIC key (role: anon) — safe to ship in the client bundle. (The BuildKit
+# "SecretsUsedInArgOrEnv" warning is a false positive here for that reason.)
 ARG SUPABASE_URL=https://sxrnykzboumtpqcokkxf.supabase.co
 ARG SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN4cm55a3pib3VtdHBxY29ra3hmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQyMzA2ODksImV4cCI6MjEwOTgwNjY4OX0.xbgEr-YEnfeLq5AgJLgjohyTk1xWsnbC0igmxtGR9go
 ARG PUBLIC_WEB_URL=https://pryforma.ambusiness.digital
+ARG FLUTTER_CHANNEL=stable
 
-WORKDIR /app
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      git curl unzip xz-utils zip ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 
-# Avoid git "dubious ownership" when building as root over copied files.
-RUN git config --global --add safe.directory '*'
+# Flutter refuses to run as root; create an unprivileged user.
+RUN useradd -ms /bin/bash flutter
+USER flutter
+WORKDIR /home/flutter
 
-# Copy the whole workspace (root pubspec + packages/ + apps/). The .dockerignore
-# keeps build artifacts, .git and the server/ out of the context.
-COPY . .
+# Install the Flutter SDK (stable channel → Flutter 3.47.x, Dart 3.13+).
+RUN git clone https://github.com/flutter/flutter.git --depth 1 -b "${FLUTTER_CHANNEL}" /home/flutter/sdk
+ENV PATH="/home/flutter/sdk/bin:/home/flutter/sdk/bin/cache/dart-sdk/bin:${PATH}"
+RUN git config --global --add safe.directory /home/flutter/sdk \
+ && flutter --version \
+ && flutter config --enable-web \
+ && flutter precache --web
 
-RUN flutter config --enable-web \
- && flutter pub get
+# Resolve the workspace and build.
+WORKDIR /home/flutter/app
+COPY --chown=flutter:flutter . .
+RUN flutter pub get
 
-WORKDIR /app/apps/fitness_app
+WORKDIR /home/flutter/app/apps/fitness_app
 RUN flutter build web --release \
       --dart-define=SUPABASE_URL="${SUPABASE_URL}" \
       --dart-define=SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY}" \
@@ -41,7 +56,7 @@ RUN flutter build web --release \
 FROM nginx:1.27-alpine AS serve
 
 # Static site + SPA-friendly nginx config.
-COPY --from=build /app/apps/fitness_app/build/web /usr/share/nginx/html
+COPY --from=build /home/flutter/app/apps/fitness_app/build/web /usr/share/nginx/html
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 
 # Traefik (Dokploy) talks to the container on port 80; TLS is terminated there.
