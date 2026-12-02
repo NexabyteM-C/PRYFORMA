@@ -10,6 +10,7 @@ import '../providers/enrollment_provider.dart';
 import '../../../memberships/presentation/providers/athlete_membership_provider.dart';
 import '../../../memberships/presentation/widgets/membership_gate.dart';
 import 'class_player_screen.dart';
+import 'manual_class_builder_screen.dart';
 
 class ClassCalendarScreen extends ConsumerStatefulWidget {
   const ClassCalendarScreen({super.key});
@@ -117,6 +118,19 @@ class _ClassCalendarScreenState extends ConsumerState<ClassCalendarScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const ManualClassBuilderScreen()),
+        ),
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.timer_rounded),
+        label: Text(
+          'Clase manual',
+          style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+      ),
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
