@@ -17,9 +17,13 @@ import '../widgets/exercise_picker_sheet.dart';
 /// Per spec: values are always entered by the athlete (never auto-filled).
 /// Weights are entered in POUNDS (LB) and converted to kilograms on save.
 class RegisterRmScreen extends ConsumerStatefulWidget {
-  const RegisterRmScreen({super.key, this.initialExercise});
+  const RegisterRmScreen({super.key, this.initialExercise, this.editing});
 
   final Exercise? initialExercise;
+
+  /// When set, the screen edits this existing record instead of creating a new
+  /// one. Its exercise is locked and the fields are pre-filled.
+  final PersonalRecord? editing;
 
   @override
   ConsumerState<RegisterRmScreen> createState() => _RegisterRmScreenState();
@@ -34,10 +38,25 @@ class _RegisterRmScreenState extends ConsumerState<RegisterRmScreen> {
   bool _saving = false;
   String? _error;
 
+  bool get _isEditing => widget.editing != null;
+
   @override
   void initState() {
     super.initState();
-    _exercise = widget.initialExercise;
+    final editing = widget.editing;
+    if (editing != null) {
+      _exercise = editing.exercise;
+      _recordType = editing.recordType;
+      _markType = editing.markType;
+      _date = editing.achievedAt;
+      final isWeight = isWeightRecord(editing.recordType);
+      final shown =
+          isWeight ? RmCalculator.kgToLb(editing.valueNumeric) : editing.valueNumeric;
+      _valueController.text =
+          shown % 1 == 0 ? shown.toInt().toString() : shown.toStringAsFixed(1);
+    } else {
+      _exercise = widget.initialExercise;
+    }
   }
 
   @override
@@ -80,13 +99,19 @@ class _RegisterRmScreenState extends ConsumerState<RegisterRmScreen> {
 
     setState(() => _saving = true);
     try {
-      await ref.read(prRemoteProvider).create({
+      final body = {
         'exercise_id': _exercise!.id,
         'record_type': _recordType,
         'value_numeric': storedValue,
         'mark_type': _markType,
         'achieved_at': _date.toIso8601String(),
-      });
+      };
+      final ds = ref.read(prRemoteProvider);
+      if (_isEditing) {
+        await ds.update(widget.editing!.id, body);
+      } else {
+        await ds.create(body);
+      }
       ref.invalidate(prListProvider);
       ref.invalidate(prByExerciseProvider(_exercise!.id));
       // Refresh the per-exercise 1RM map so class suggested loads recalc.
@@ -110,7 +135,7 @@ class _RegisterRmScreenState extends ConsumerState<RegisterRmScreen> {
         backgroundColor: AppColors.background,
         elevation: 0,
         title: Text(
-          'Registrar RM',
+          _isEditing ? 'Editar RM' : 'Registrar RM',
           style: GoogleFonts.spaceGrotesk(
             fontSize: 20,
             fontWeight: FontWeight.w700,
@@ -131,7 +156,8 @@ class _RegisterRmScreenState extends ConsumerState<RegisterRmScreen> {
                   ? 'Seleccionar ejercicio'
                   : exerciseBilingual(_exercise!.nameEs, _exercise!.name),
               placeholder: _exercise == null,
-              onTap: _pickExercise,
+              // The exercise is fixed when editing an existing record.
+              onTap: _isEditing ? null : _pickExercise,
             ),
             const SizedBox(height: 20),
 
@@ -241,7 +267,7 @@ class _RegisterRmScreenState extends ConsumerState<RegisterRmScreen> {
                         ),
                       )
                     : Text(
-                        'Guardar récord',
+                        _isEditing ? 'Guardar cambios' : 'Guardar récord',
                         style: GoogleFonts.inter(
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
@@ -298,10 +324,11 @@ class _FieldButton extends StatelessWidget {
   final IconData icon;
   final String text;
   final bool placeholder;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final disabled = onTap == null;
     return Material(
       color: AppColors.surface,
       borderRadius: BorderRadius.circular(10),
@@ -332,7 +359,11 @@ class _FieldButton extends StatelessWidget {
                   ),
                 ),
               ),
-              Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary),
+              Icon(
+                disabled ? Icons.lock_outline_rounded : Icons.chevron_right_rounded,
+                size: disabled ? 18 : 24,
+                color: AppColors.textSecondary,
+              ),
             ],
           ),
         ),

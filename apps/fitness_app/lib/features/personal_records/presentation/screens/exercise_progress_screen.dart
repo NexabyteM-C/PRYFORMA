@@ -59,15 +59,63 @@ class ExerciseProgressScreen extends ConsumerWidget {
     );
   }
 
+  void _refresh(WidgetRef ref) {
+    ref.invalidate(prByExerciseProvider(exerciseId));
+    ref.invalidate(prListProvider);
+    // Refresh the per-exercise 1RM map so class suggested loads recalc.
+    ref.invalidate(athleteRmMapProvider);
+  }
+
   Future<void> _register(BuildContext context, WidgetRef ref, Exercise? ex) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => RegisterRmScreen(initialExercise: ex)),
     );
-    if (saved == true) {
-      ref.invalidate(prByExerciseProvider(exerciseId));
-      ref.invalidate(prListProvider);
-      // Refresh the per-exercise 1RM map so class suggested loads recalc.
-      ref.invalidate(athleteRmMapProvider);
+    if (saved == true) _refresh(ref);
+  }
+
+  /// Edit a previously-registered record (opens the RM form pre-filled, with the
+  /// exercise locked).
+  Future<void> _editRecord(
+      BuildContext context, WidgetRef ref, PersonalRecord record) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => RegisterRmScreen(editing: record)),
+    );
+    if (saved == true) _refresh(ref);
+  }
+
+  Future<void> _deleteRecord(
+      BuildContext context, WidgetRef ref, PersonalRecord record) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Eliminar registro'),
+        content: Text(
+          'Se eliminará esta marca (${formatRecordValue(record)} · '
+          '${recordTypeLabel(record.recordType)}). Esta acción no se puede deshacer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await ref.read(prRemoteProvider).delete(record.id);
+      _refresh(ref);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo eliminar: $e')),
+        );
+      }
     }
   }
 
@@ -95,9 +143,14 @@ class ExerciseProgressScreen extends ConsumerWidget {
     final weightRecords = records.where((r) => isWeightRecord(r.recordType)).toList()
       ..sort((a, b) => a.achievedAt.compareTo(b.achievedAt));
 
+    // Best 1RM = the MAX across history (not the most recent), now that every
+    // registration is kept.
     final oneRm = records.where((r) => r.recordType == '1rm').toList();
-    final bestLabel = oneRm.isNotEmpty
-        ? RmCalculator.formatLb(RmCalculator.kgToLb(oneRm.first.valueNumeric))
+    final double? bestOneRmKg = oneRm.isEmpty
+        ? null
+        : oneRm.map((r) => r.valueNumeric).reduce((a, b) => a > b ? a : b);
+    final bestLabel = bestOneRmKg != null
+        ? RmCalculator.formatLb(RmCalculator.kgToLb(bestOneRmKg))
         : (weightRecords.isNotEmpty
             ? RmCalculator.formatLb(RmCalculator.kgToLb(
                 weightRecords.map((r) => r.valueNumeric).reduce((a, b) => a > b ? a : b)))
@@ -107,10 +160,9 @@ class ExerciseProgressScreen extends ConsumerWidget {
         .map((r) => r.achievedAt)
         .reduce((a, b) => a.isAfter(b) ? a : b);
 
-    // Reference max for the percentage calculator (1RM preferred).
-    final double? rmKg = oneRm.isNotEmpty
-        ? oneRm.first.valueNumeric
-        : (weightRecords.isNotEmpty
+    // Reference max for the percentage calculator (best 1RM preferred).
+    final double? rmKg = bestOneRmKg ??
+        (weightRecords.isNotEmpty
             ? weightRecords
                 .map((r) => r.valueNumeric)
                 .reduce((a, b) => a > b ? a : b)
@@ -194,52 +246,36 @@ class ExerciseProgressScreen extends ConsumerWidget {
           ],
 
           const SizedBox(height: 24),
-
-          Text(
-            'Evolución (lb)',
-            style: GoogleFonts.spaceGrotesk(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.fromLTRB(8, 20, 16, 8),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: AppColors.border),
-            ),
-            height: 220,
-            child: weightRecords.length < 2
-                ? Center(
-                    child: Text(
-                      'Registra al menos dos marcas de peso\npara ver la tendencia.',
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.inter(
-                        fontSize: 13,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  )
-                : _ProgressChart(records: weightRecords),
-          ),
+          _EvolutionSection(records: records),
           const SizedBox(height: 24),
 
-          Text(
-            'Historial',
-            style: GoogleFonts.spaceGrotesk(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
-            ),
+          Row(
+            children: [
+              Text(
+                'Historial',
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${records.length} ${records.length == 1 ? 'registro' : 'registros'}',
+                style: GoogleFonts.inter(
+                    fontSize: 12.5, color: AppColors.textSecondary),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           ...records.map(
             (r) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: _HistoryRow(record: r),
+              child: _HistoryRow(
+                record: r,
+                onEdit: () => _editRecord(context, ref, r),
+                onDelete: () => _deleteRecord(context, ref, r),
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -267,15 +303,174 @@ class ExerciseProgressScreen extends ConsumerWidget {
   }
 }
 
-class _ProgressChart extends StatelessWidget {
-  const _ProgressChart({required this.records});
+/// Evolution of the movement, charted for ONE record type at a time so marks on
+/// different scales (1RM vs 5RM vs máx. reps) never get mixed on the same line.
+/// Chips switch the type; it defaults to the type with the most marks.
+class _EvolutionSection extends StatefulWidget {
+  const _EvolutionSection({required this.records});
   final List<PersonalRecord> records;
+
+  @override
+  State<_EvolutionSection> createState() => _EvolutionSectionState();
+}
+
+class _EvolutionSectionState extends State<_EvolutionSection> {
+  String? _type;
+
+  /// Record types present for this exercise, in a stable display order.
+  List<String> get _types {
+    const order = [
+      '1rm', '2rm', '3rm', '5rm', 'max_weight',
+      'max_reps', 'max_distance', 'max_duration', 'min_time',
+    ];
+    final present = widget.records.map((r) => r.recordType).toSet();
+    final ordered = [for (final t in order) if (present.contains(t)) t];
+    // Any unexpected types go last.
+    for (final t in present) {
+      if (!ordered.contains(t)) ordered.add(t);
+    }
+    return ordered;
+  }
+
+  String get _selected {
+    final types = _types;
+    if (_type != null && types.contains(_type)) return _type!;
+    // Default: the type with the most marks (ties keep display order).
+    String best = types.first;
+    int bestCount = -1;
+    for (final t in types) {
+      final c = widget.records.where((r) => r.recordType == t).length;
+      if (c > bestCount) {
+        bestCount = c;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final types = _types;
+    final selected = _selected;
+    final isWeight = isWeightRecord(selected);
+    final unitLabel = isWeight
+        ? 'lb'
+        : selected == 'max_reps'
+            ? 'reps'
+            : selected == 'max_distance'
+                ? 'm'
+                : '';
+
+    final series = widget.records
+        .where((r) => r.recordType == selected)
+        .toList()
+      ..sort((a, b) => a.achievedAt.compareTo(b.achievedAt));
+    final points = [
+      for (final r in series)
+        (
+          date: r.achievedAt,
+          value: isWeight
+              ? RmCalculator.kgToLb(r.valueNumeric)
+              : r.valueNumeric,
+        ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              'Evolución',
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            if (unitLabel.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              Text('($unitLabel)',
+                  style: GoogleFonts.inter(
+                      fontSize: 13, color: AppColors.textSecondary)),
+            ],
+          ],
+        ),
+        if (types.length > 1) ...[
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 34,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: types.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final t = types[i];
+                final sel = t == selected;
+                return GestureDetector(
+                  onTap: () => setState(() => _type = t),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: sel ? AppColors.primary : AppColors.surface,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                          color: sel ? AppColors.primary : AppColors.border),
+                    ),
+                    child: Text(
+                      recordTypeLabel(t),
+                      style: GoogleFonts.inter(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: sel ? Colors.white : AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.fromLTRB(8, 20, 16, 8),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AppColors.border),
+          ),
+          height: 220,
+          child: points.length < 2
+              ? Center(
+                  child: Text(
+                    'Registra al menos dos marcas de ${recordTypeLabel(selected)}\npara ver la evolución.',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.inter(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                )
+              : _EvolutionChart(points: points, unit: unitLabel),
+        ),
+      ],
+    );
+  }
+}
+
+typedef _EvoPoint = ({DateTime date, double value});
+
+class _EvolutionChart extends StatelessWidget {
+  const _EvolutionChart({required this.points, required this.unit});
+  final List<_EvoPoint> points;
+  final String unit;
 
   @override
   Widget build(BuildContext context) {
     final spots = <FlSpot>[
-      for (var i = 0; i < records.length; i++)
-        FlSpot(i.toDouble(), RmCalculator.kgToLb(records[i].valueNumeric)),
+      for (var i = 0; i < points.length; i++)
+        FlSpot(i.toDouble(), points[i].value),
     ];
     final values = spots.map((s) => s.y).toList();
     final minY = values.reduce((a, b) => a < b ? a : b);
@@ -311,11 +506,17 @@ class _ProgressChart extends StatelessWidget {
               interval: 1,
               getTitlesWidget: (value, meta) {
                 final i = value.toInt();
-                if (i < 0 || i >= records.length) return const SizedBox.shrink();
+                if (i < 0 || i >= points.length) return const SizedBox.shrink();
+                // Avoid clutter: label first, last and middle points.
+                final last = points.length - 1;
+                final step = last <= 2 ? 1 : (last / 2).ceil();
+                if (!(i == 0 || i == last || i % step == 0)) {
+                  return const SizedBox.shrink();
+                }
                 return Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
-                    DateFormat('MMM', 'es').format(records[i].achievedAt),
+                    DateFormat('d/M/yy', 'es').format(points[i].date),
                     style: GoogleFonts.inter(fontSize: 10, color: AppColors.textSecondary),
                   ),
                 );
@@ -324,6 +525,27 @@ class _ProgressChart extends StatelessWidget {
           ),
         ),
         borderData: FlBorderData(show: false),
+        lineTouchData: LineTouchData(
+          touchTooltipData: LineTouchTooltipData(
+            getTooltipColor: (_) => AppColors.primaryDark,
+            getTooltipItems: (touched) => touched.map((t) {
+              final i = t.x.toInt();
+              final date = (i >= 0 && i < points.length)
+                  ? DateFormat('d MMM y', 'es').format(points[i].date)
+                  : '';
+              final val = t.y % 1 == 0
+                  ? t.y.toInt().toString()
+                  : t.y.toStringAsFixed(1);
+              return LineTooltipItem(
+                '$val${unit.isEmpty ? '' : ' $unit'}\n$date',
+                const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12),
+              );
+            }).toList(),
+          ),
+        ),
         lineBarsData: [
           LineChartBarData(
             spots: spots,
@@ -390,13 +612,19 @@ class _StatTile extends StatelessWidget {
 }
 
 class _HistoryRow extends StatelessWidget {
-  const _HistoryRow({required this.record});
+  const _HistoryRow({
+    required this.record,
+    required this.onEdit,
+    required this.onDelete,
+  });
   final PersonalRecord record;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(14),
@@ -433,6 +661,30 @@ class _HistoryRow extends StatelessWidget {
               fontWeight: FontWeight.w700,
               color: AppColors.textPrimary,
             ),
+          ),
+          PopupMenuButton<String>(
+            icon: Icon(Icons.more_vert_rounded,
+                size: 20, color: AppColors.textSecondary),
+            onSelected: (v) => v == 'edit' ? onEdit() : onDelete(),
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'edit',
+                child: Row(children: [
+                  Icon(Icons.edit_outlined, size: 18),
+                  SizedBox(width: 10),
+                  Text('Editar'),
+                ]),
+              ),
+              PopupMenuItem(
+                value: 'delete',
+                child: Row(children: [
+                  Icon(Icons.delete_outline_rounded,
+                      size: 18, color: AppColors.error),
+                  const SizedBox(width: 10),
+                  Text('Eliminar', style: TextStyle(color: AppColors.error)),
+                ]),
+              ),
+            ],
           ),
         ],
       ),

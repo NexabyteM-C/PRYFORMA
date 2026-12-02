@@ -47,7 +47,7 @@ class _PrListScreenState extends ConsumerState<PrListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final asyncPrs = ref.watch(prListProvider);
+    final asyncPrs = ref.watch(prBestListProvider);
 
     return Scaffold(
       backgroundColor: AppColors.background,
